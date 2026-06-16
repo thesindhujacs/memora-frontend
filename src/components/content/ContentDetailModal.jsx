@@ -1,8 +1,9 @@
 // src/components/content/ContentDetailModal.jsx
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import axios from 'axios'
 import { X, Trash2, ExternalLink, AlertCircle } from 'lucide-react'
+import { deleteContent } from '../../api/content.js'
+import { useToast } from '../ui/Toast.jsx'
 
 const TYPE_STYLES = {
   TEXT: { label: 'Text', bg: 'bg-blue-50', text: 'text-blue-700' },
@@ -20,21 +21,28 @@ function formatDate(iso) {
   })
 }
 
-export default function ContentDetailModal({ item, onClose }) {
+export default function ContentDetailModal({ item, onClose, topicId }) {
   const [confirming, setConfirming] = useState(false)
   const queryClient = useQueryClient()
+  const { showToast } = useToast()
 
   const style = item ? (TYPE_STYLES[item.type] || TYPE_STYLES.TEXT) : TYPE_STYLES.TEXT
 
   const deleteMutation = useMutation({
-    mutationFn: () => axios.delete(`/api/content/${item.id}`),
+    mutationFn: () => deleteContent(item.id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['content'] })
+      // Invalidate topic-content queries so the list refreshes
+      queryClient.invalidateQueries({ queryKey: ['topic-content'] })
+      queryClient.invalidateQueries({ queryKey: ['session-content'] })
+      queryClient.invalidateQueries({ queryKey: ['topics-tree'] })
+      showToast('Item deleted', 'success')
       onClose()
+    },
+    onError: () => {
+      showToast('Failed to delete item', 'error')
     },
   })
 
-  // Close on Escape key
   useEffect(() => {
     const handler = (e) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', handler)
@@ -42,6 +50,14 @@ export default function ContentDetailModal({ item, onClose }) {
   }, [onClose])
 
   if (!item) return null
+
+  const url = item.url || item.sourceUrl
+  const title = item.title || item.pageTitle || 'Untitled'
+  const fullContent = item.fullContent || item.content || item.text || ''
+  const dateSaved = item.dateSaved || item.createdAt || item.savedAt
+
+  let hostname = null
+  try { hostname = url ? new URL(url).hostname : null } catch {}
 
   return (
     <div
@@ -59,7 +75,7 @@ export default function ContentDetailModal({ item, onClose }) {
             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${style.bg} ${style.text} mb-2`}>
               {style.label}
             </span>
-            <h2 className="text-[17px] font-semibold text-[#1a1523] leading-snug">{item.title}</h2>
+            <h2 className="text-[17px] font-semibold text-[#1a1523] leading-snug">{title}</h2>
           </div>
           <button
             onClick={onClose}
@@ -71,24 +87,26 @@ export default function ContentDetailModal({ item, onClose }) {
 
         {/* Meta */}
         <div className="flex items-center gap-4 px-6 py-3 bg-[#f8f7ff] border-b border-[#e8e5f5]">
-          {item.url && (
+          {hostname && (
             <a
-              href={item.url}
+              href={url}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 text-[12px] text-[#5b47e0] hover:underline"
             >
               <ExternalLink size={13} />
-              {new URL(item.url).hostname}
+              {hostname}
             </a>
           )}
-          <span className="text-[12px] text-[#9b93c4]">{formatDate(item.dateSaved)}</span>
+          {dateSaved && (
+            <span className="text-[12px] text-[#9b93c4]">{formatDate(dateSaved)}</span>
+          )}
         </div>
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-6">
           <p className="text-[14px] text-[#3d3360] leading-relaxed whitespace-pre-wrap">
-            {item.fullContent}
+            {fullContent}
           </p>
         </div>
 
@@ -98,7 +116,7 @@ export default function ContentDetailModal({ item, onClose }) {
             <>
               <div className="flex items-center gap-2 text-[13px] text-[#9b3333] mr-auto">
                 <AlertCircle size={15} />
-                Delete this item? This cannot be undone.
+                Are you sure you want to delete this? This cannot be undone.
               </div>
               <button
                 onClick={() => setConfirming(false)}
